@@ -6,7 +6,6 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -32,17 +33,20 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +65,9 @@ import com.esheeq.app.ui.components.StatusBadge
 import com.esheeq.app.ui.components.TerminalTopBar
 import com.esheeq.app.ui.theme.EsheeqTheme
 import com.esheeq.app.ui.theme.TerminalBlue
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.TvIconButton
+import com.esheeq.app.ui.util.tvClickable
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -74,11 +81,37 @@ fun SeriesDetailScreen(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val colors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val episodeColumns = when {
+        screenWidthDp >= 1150 -> 3
+        screenWidthDp >= 840 -> 2
+        else -> 1
+    }
+    val horizontalPad = if (isTv) 48.dp else 16.dp
+    val verticalPad = if (isTv) 20.dp else 16.dp
+
     val favoritesList by FavoritesManager.favoritesState.collectAsState()
     val isFavorite = favoritesList.any { it.id == seriesId || (uiState.series != null && it.id == uiState.series?.id) }
+    val firstActionFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
 
     LaunchedEffect(seriesId) {
         viewModel.loadSeries(seriesId)
+    }
+
+    LaunchedEffect(isTv, uiState.series?.id, uiState.error) {
+        if (isTv) {
+            if (uiState.series != null) {
+                try {
+                    firstActionFocus.requestFocus()
+                } catch (_: Exception) {}
+            } else if (uiState.error != null) {
+                try {
+                    retryFocus.requestFocus()
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     Column(
@@ -94,13 +127,13 @@ fun SeriesDetailScreen(
             actions = {
                 val details = uiState.series
                 if (details != null) {
-                    IconButton(
+                    TvIconButton(
                         onClick = {
                             val isNowFav = FavoritesManager.toggleFavorite(context, details.toFavorite(seriesId = seriesId), alternateId = seriesId)
                             val msg = if (isNowFav) "تمت إضافة \"${details.title}\" إلى المفضلة" else "تمت إزالة \"${details.title}\" من المفضلة"
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(40.dp)
+                        size = if (isTv) 44.dp else 40.dp
                     ) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -139,7 +172,7 @@ fun SeriesDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
+                        .padding(horizontal = horizontalPad, vertical = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -160,11 +193,15 @@ fun SeriesDetailScreen(
                         Spacer(modifier = Modifier.height(14.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(colors.surface)
-                                .border(1.dp, colors.border, RoundedCornerShape(4.dp))
-                                .clickable { viewModel.loadSeries(seriesId) }
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .focusRequester(retryFocus)
+                                .tvClickable(
+                                    shape = RoundedCornerShape(4.dp),
+                                    backgroundColor = colors.surface,
+                                    borderColor = colors.border,
+                                    focusedScale = 1.04f,
+                                    onClick = { viewModel.loadSeries(seriesId) }
+                                )
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = "إعادة المحاولة",
@@ -180,16 +217,19 @@ fun SeriesDetailScreen(
             uiState.series != null -> {
                 val series = uiState.series!!
 
-                LazyColumn(
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(episodeColumns),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Header Card
-                    item {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         SeriesInfoCard(
                             series = series,
                             isFavorite = isFavorite,
+                            favoriteFocusRequester = if (series.dailyLinks.isEmpty()) firstActionFocus else null,
                             onToggleFavorite = {
                                 val isNowFav = FavoritesManager.toggleFavorite(context, series.toFavorite(seriesId = seriesId), alternateId = seriesId)
                                 val msg = if (isNowFav) "تمت إضافة \"${series.title}\" إلى المفضلة" else "تمت إزالة \"${series.title}\" من المفضلة"
@@ -200,7 +240,7 @@ fun SeriesDetailScreen(
 
                     // Bulk Copy Bar
                     if (series.dailyLinks.isNotEmpty()) {
-                        item {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             BulkCopyBanner(
                                 series = series,
                                 onCopyAll = {
@@ -211,9 +251,11 @@ fun SeriesDetailScreen(
                     }
 
                     // Episodes Section Header
-                    item {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -232,11 +274,14 @@ fun SeriesDetailScreen(
                         }
                     }
 
-                    // Episodes List
-                    items(series.dailyLinks, key = { it.episode }) { item ->
+                    // Episodes List / Grid
+                    itemsIndexed(
+                        items = series.dailyLinks,
+                        key = { _, item -> item.episode }
+                    ) { index, item ->
                         EpisodeRowItem(
-                            seriesTitle = series.title,
                             dailyLink = item,
+                            watchFocusRequester = if (index == 0) firstActionFocus else null,
                             onWatchClick = { url ->
                                 val playerSeriesId = if (series.id.none { it.code > 127 }) series.id else seriesId
                                 onNavigateToPlayer(url, "${series.title} - الحلقة ${item.episode}", playerSeriesId, item.episode)
@@ -257,6 +302,7 @@ fun SeriesDetailScreen(
 private fun SeriesInfoCard(
     series: SeriesDetails,
     isFavorite: Boolean,
+    favoriteFocusRequester: FocusRequester?,
     onToggleFavorite: () -> Unit
 ) {
     val colors = EsheeqTheme.colors
@@ -346,15 +392,19 @@ private fun SeriesInfoCard(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isFavorite) colors.emeraldDim else colors.surfaceElevated)
-                            .border(
-                                1.dp,
-                                if (isFavorite) colors.emerald.copy(alpha = 0.5f) else colors.border,
-                                RoundedCornerShape(6.dp)
+                            .then(
+                                if (favoriteFocusRequester != null) {
+                                    Modifier.focusRequester(favoriteFocusRequester)
+                                } else Modifier
                             )
-                            .clickable { onToggleFavorite() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .tvClickable(
+                                shape = RoundedCornerShape(6.dp),
+                                backgroundColor = if (isFavorite) colors.emeraldDim else colors.surfaceElevated,
+                                borderColor = if (isFavorite) colors.emerald.copy(alpha = 0.5f) else colors.border,
+                                focusedScale = 1.04f,
+                                onClick = onToggleFavorite
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -395,7 +445,7 @@ private fun SeriesInfoCard(
                 }
             }
 
-            // Cast chips
+            // Cast list
             if (series.actors.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
@@ -440,10 +490,13 @@ private fun BulkCopyBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(colors.emeraldDim)
-            .border(1.dp, colors.emerald.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-            .clickable { onCopyAll() }
+            .tvClickable(
+                shape = RoundedCornerShape(8.dp),
+                backgroundColor = colors.emeraldDim,
+                borderColor = colors.emerald.copy(alpha = 0.5f),
+                focusedScale = 1.015f,
+                onClick = onCopyAll
+            )
             .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -469,12 +522,13 @@ private fun BulkCopyBanner(
 
 @Composable
 private fun EpisodeRowItem(
-    seriesTitle: String,
     dailyLink: DailyLink,
+    watchFocusRequester: FocusRequester?,
     onWatchClick: (String) -> Unit,
     onCopyClick: (String) -> Unit
 ) {
     val colors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
     val historyMap by PlaybackHistoryManager.historyState.collectAsState()
     val watchProgress = dailyLink.link?.let { historyMap[it] }
 
@@ -493,7 +547,7 @@ private fun EpisodeRowItem(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = if (isTv) 12.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -536,6 +590,8 @@ private fun EpisodeRowItem(
                     }
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -543,13 +599,22 @@ private fun EpisodeRowItem(
                     // Watch CTA
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (watchProgress?.isResumeEligible == true) colors.blue else colors.emerald)
-                            .clickable {
-                                val link = dailyLink.link ?: ""
-                                if (link.isNotBlank()) onWatchClick(link)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .then(
+                                if (watchFocusRequester != null) {
+                                    Modifier.focusRequester(watchFocusRequester)
+                                } else Modifier
+                            )
+                            .tvClickable(
+                                shape = RoundedCornerShape(6.dp),
+                                backgroundColor = if (watchProgress?.isResumeEligible == true) colors.blue else colors.emerald,
+                                focusedBorderColor = if (watchProgress?.isResumeEligible == true) colors.emerald else colors.blue,
+                                focusedScale = 1.05f,
+                                onClick = {
+                                    val link = dailyLink.link ?: ""
+                                    if (link.isNotBlank()) onWatchClick(link)
+                                }
+                            )
+                            .padding(horizontal = if (isTv) 14.dp else 12.dp, vertical = if (isTv) 8.dp else 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -574,14 +639,18 @@ private fun EpisodeRowItem(
                     // Copy CTA
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(colors.surfaceElevated)
-                            .border(1.dp, colors.border, RoundedCornerShape(6.dp))
-                            .clickable {
-                                val link = dailyLink.link ?: ""
-                                if (link.isNotBlank()) onCopyClick(link)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .tvClickable(
+                                shape = RoundedCornerShape(6.dp),
+                                backgroundColor = colors.surfaceElevated,
+                                focusedBackgroundColor = colors.blueDim,
+                                borderColor = colors.border,
+                                focusedScale = 1.05f,
+                                onClick = {
+                                    val link = dailyLink.link ?: ""
+                                    if (link.isNotBlank()) onCopyClick(link)
+                                }
+                            )
+                            .padding(horizontal = if (isTv) 12.dp else 10.dp, vertical = if (isTv) 8.dp else 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(

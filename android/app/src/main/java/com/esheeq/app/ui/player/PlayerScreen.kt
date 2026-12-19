@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.media.AudioManager
@@ -13,6 +14,7 @@ import android.os.Build
 import android.os.Message
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -58,6 +60,8 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Shield
@@ -65,7 +69,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +82,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -121,6 +127,9 @@ import com.esheeq.app.ui.theme.EsheeqTheme
 import com.esheeq.app.ui.theme.TerminalBlue
 import com.esheeq.app.ui.theme.TerminalBorder
 import com.esheeq.app.ui.theme.TerminalEmerald
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.TvIconButton
+import com.esheeq.app.ui.util.tvClickable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -175,6 +184,39 @@ fun buildDailymotionHtml(videoId: String, startSeconds: Long = 0L): String {
             mozallowfullscreen>
           </iframe>
           <script>
+            window.__dmLastTime = 0;
+            window.__dmLastDuration = 0;
+            window.__dmPlaying = true;
+            function dmCmd(cmd, params) {
+                var iframe = document.getElementById('dm_player');
+                if (iframe && iframe.contentWindow) {
+                    try {
+                        var payload = params ? {command: cmd, parameters: params} : {command: cmd};
+                        iframe.contentWindow.postMessage(JSON.stringify(payload), '*');
+                    } catch(e) {}
+                }
+            }
+            window.__esheeqPlay = function() {
+                dmCmd('play');
+                window.__dmPlaying = true;
+            };
+            window.__esheeqPause = function() {
+                dmCmd('pause');
+                window.__dmPlaying = false;
+            };
+            window.__esheeqTogglePlay = function() {
+                dmCmd('toggle-play');
+                window.__dmPlaying = !window.__dmPlaying;
+                return window.__dmPlaying ? 'play' : 'pause';
+            };
+            window.__esheeqSeekBy = function(deltaSec) {
+                var next = Math.max(0, (window.__dmLastTime || 0) + deltaSec);
+                if (window.__dmLastDuration > 0) {
+                    next = Math.min(window.__dmLastDuration, next);
+                }
+                window.__dmLastTime = next;
+                dmCmd('seek', [next]);
+            };
             function setHighestQuality() {
                 var iframe = document.getElementById('dm_player');
                 if (iframe && iframe.contentWindow) {
@@ -190,11 +232,19 @@ fun buildDailymotionHtml(videoId: String, startSeconds: Long = 0L): String {
             window.addEventListener('message', function(e) {
                 try {
                     var data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-                    if (data && (data.event === 'video_start' || data.event === 'playing')) {
+                    if (data && (data.event === 'video_start' || data.event === 'playing' || data.event === 'play')) {
+                        window.__dmPlaying = true;
+                        setHighestQuality();
+                    }
+                    if (data && (data.event === 'pause' || data.event === 'video_end')) {
+                        window.__dmPlaying = false;
+                    }
                         setHighestQuality();
                     }
                     if (data && data.event === 'timeupdate') {
                         var cur = Math.floor((data.time || 0) * 1000);
+                        window.__dmLastTime = data.time || window.__dmLastTime;
+                        window.__dmLastDuration = data.duration || window.__dmLastDuration;
                         var dur = Math.floor((data.duration || 0) * 1000);
                         if (window.AndroidBridge && cur > 0) {
                             window.AndroidBridge.onTimeUpdate(cur, dur);
@@ -248,30 +298,34 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val themeColors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
+    val mainActivity = context as? MainActivity
+    val supportsPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     val activity = context as? Activity
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // Immersive mode: hide status bar, navigation bar, and bottom area for true edge-to-edge playback
-    DisposableEffect(activity, themeColors) {
+    DisposableEffect(activity, themeColors, isTv) {
         val window = activity?.window
         val insetsController = if (window != null) {
             WindowCompat.getInsetsController(window, window.decorView)
         } else null
 
-        val originalCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
+        val originalCutoutMode: Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
             val prev = window.attributes.layoutInDisplayCutoutMode
             val params = window.attributes
             params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             window.attributes = params
             prev
-        } else 0
+        } else null
 
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         // Auto-rotate to landscape orientation for widescreen playback
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        activity?.requestedOrientation = if (isTv) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         @Suppress("DEPRECATION")
         window?.statusBarColor = AndroidColor.TRANSPARENT
@@ -286,10 +340,10 @@ fun PlayerScreen(
         }
 
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = if (isTv) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null && originalCutoutMode != null) {
                 val params = window.attributes
                 params.layoutInDisplayCutoutMode = originalCutoutMode
                 window.attributes = params
@@ -366,6 +420,29 @@ fun PlayerScreen(
     }
     var resumeToastTime by remember { mutableStateOf<String?>(null) }
     var showResumeToast by remember { mutableStateOf(false) }
+    var controlsInteractionTick by remember { mutableIntStateOf(0) }
+    var topBarHasFocus by remember { mutableStateOf(false) }
+    var requestTopBarFocusTick by remember { mutableIntStateOf(0) }
+    var playbackActionFeedback by remember { mutableStateOf<String?>(null) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    val topBarFocusRequester = remember { FocusRequester() }
+    val consumedTvKeyCodes = remember { mutableSetOf<Int>() }
+
+    LaunchedEffect(playbackActionFeedback) {
+        if (playbackActionFeedback != null) {
+            delay(900)
+            playbackActionFeedback = null
+        }
+    }
+
+    LaunchedEffect(requestTopBarFocusTick) {
+        if (isTv && requestTopBarFocusTick > 0) {
+            delay(60)
+            try {
+                topBarFocusRequester.requestFocus()
+            } catch (_: Exception) {}
+        }
+    }
 
     LaunchedEffect(videoUrl) {
         if (initialProgress != null && initialProgress.isResumeEligible) {
@@ -376,7 +453,7 @@ fun PlayerScreen(
 
     LaunchedEffect(showResumeToast) {
         if (showResumeToast) {
-            delay(4500)
+            delay(if (isTv) 6500L else 4500L)
             showResumeToast = false
         }
     }
@@ -394,9 +471,9 @@ fun PlayerScreen(
 
     // Floating Controls Visibility (Auto-hides after 5s)
     var showFloatingControls by remember { mutableStateOf(true) }
-    LaunchedEffect(showFloatingControls) {
+    LaunchedEffect(showFloatingControls, controlsInteractionTick) {
         if (showFloatingControls) {
-            delay(5000)
+            delay(if (isTv) 6000L else 5000L)
             showFloatingControls = false
         }
     }
@@ -601,6 +678,26 @@ fun PlayerScreen(
                         view?.evaluateJavascript(
                             """
                             (function() {
+                                if (!window.__esheeqTogglePlay) {
+                                    window.__esheeqPlay = function() {
+                                        var v = document.querySelector('video');
+                                        if (v) v.play();
+                                    };
+                                    window.__esheeqPause = function() {
+                                        var v = document.querySelector('video');
+                                        if (v) v.pause();
+                                    };
+                                    window.__esheeqTogglePlay = function() {
+                                        var v = document.querySelector('video');
+                                        if (!v) return '';
+                                        if (v.paused) { v.play(); return 'play'; }
+                                        v.pause(); return 'pause';
+                                    };
+                                    window.__esheeqSeekBy = function(deltaSec) {
+                                        var v = document.querySelector('video');
+                                        if (v) v.currentTime = Math.max(0, v.currentTime + deltaSec);
+                                    };
+                                }
                                 if (window.__esheeqWatcherInjected) return;
                                 window.__esheeqWatcherInjected = true;
                                 setInterval(function() {
@@ -691,7 +788,7 @@ fun PlayerScreen(
                     ) {
                         customView = view
                         customViewCallback = callback
-                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        activity?.requestedOrientation = if (isTv) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         activity?.window?.let { win ->
                             val insets = WindowCompat.getInsetsController(win, win.decorView)
                             insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -748,7 +845,8 @@ fun PlayerScreen(
                     }
                 })();
             """.trimIndent()
-            webView.evaluateJavascript(js, null)
+            val seekJs = "(function(){ if (typeof window.__esheeqSeekBy === 'function') { window.__esheeqSeekBy($deltaSec); } else { var v = document.querySelector('video'); if (v) { v.currentTime = Math.max(0, v.currentTime + ($deltaSec)); } } })();"
+            webView.evaluateJavascript(seekJs, null)
         }
     }
 
@@ -758,6 +856,8 @@ fun PlayerScreen(
         {
             if (!isCleanedUp) {
                 isCleanedUp = true
+                mainActivity?.tvKeyEventHandler = null
+                playerViewRef = null
 
                 try {
                     if (exoPlayer != null) {
@@ -829,10 +929,10 @@ fun PlayerScreen(
         }
     }
 
-    val safelyNavigateBack: () -> Unit = remember(cleanupPlayback) {
+    val safelyNavigateBack: () -> Unit = remember(cleanupPlayback, isTv) {
         {
             cleanupPlayback()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = if (isTv) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             activity?.window?.let { win ->
                 val insets = WindowCompat.getInsetsController(win, win.decorView)
                 insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
@@ -894,6 +994,235 @@ fun PlayerScreen(
         }
     }
 
+    fun togglePlayPause() {
+        if (currentEngine == PlayerEngine.EXO_PLAYER && exoPlayer != null) {
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+                playbackActionFeedback = "pause"
+            } else {
+                exoPlayer.play()
+                playbackActionFeedback = "play"
+            }
+        } else if (currentEngine == PlayerEngine.WEB_EMBED && webView != null) {
+            webView.evaluateJavascript(
+                "(function(){ if (typeof window.__esheeqTogglePlay === 'function') return window.__esheeqTogglePlay(); var v = document.querySelector('video'); if (!v) return ''; if (v.paused) { v.play(); return 'play'; } v.pause(); return 'pause'; })();"
+            ) { result ->
+                when (result?.replace("\"", "")) {
+                    "play" -> playbackActionFeedback = "play"
+                    "pause" -> playbackActionFeedback = "pause"
+                }
+            }
+        }
+    }
+
+    fun playMedia() {
+        if (currentEngine == PlayerEngine.EXO_PLAYER && exoPlayer != null) {
+            exoPlayer.play()
+            playbackActionFeedback = "play"
+        } else if (currentEngine == PlayerEngine.WEB_EMBED && webView != null) {
+            webView.evaluateJavascript(
+                "(function(){ if (typeof window.__esheeqPlay === 'function') { window.__esheeqPlay(); } else { var v = document.querySelector('video'); if (v) v.play(); } })();",
+                null
+            )
+            playbackActionFeedback = "play"
+        }
+    }
+
+    fun pauseMedia() {
+        if (currentEngine == PlayerEngine.EXO_PLAYER && exoPlayer != null) {
+            exoPlayer.pause()
+            playbackActionFeedback = "pause"
+        } else if (currentEngine == PlayerEngine.WEB_EMBED && webView != null) {
+            webView.evaluateJavascript(
+                "(function(){ if (typeof window.__esheeqPause === 'function') { window.__esheeqPause(); } else { var v = document.querySelector('video'); if (v) v.pause(); } })();",
+                null
+            )
+            playbackActionFeedback = "pause"
+        }
+    }
+
+    fun openEpisode(target: DailyLink?) {
+        val url = target?.link ?: return
+        if (url.isBlank() || onNavigateToEpisode == null) return
+        cleanupPlayback()
+        onNavigateToEpisode(
+            url,
+            "${seriesDetails?.title ?: title} - الحلقة ${target.episode}",
+            target.episode
+        )
+    }
+
+    DisposableEffect(
+        mainActivity,
+        isTv,
+        currentEngine,
+        exoPlayer,
+        webView,
+        showFloatingControls,
+        topBarHasFocus,
+        isLocked,
+        customView,
+        previousEpisode,
+        nextEpisode,
+        playerViewRef
+    ) {
+        mainActivity?.tvKeyEventHandler = { event ->
+            val keyCode = event.keyCode
+            if (event.action == KeyEvent.ACTION_UP) {
+                consumedTvKeyCodes.remove(keyCode)
+            } else if (event.action == KeyEvent.ACTION_DOWN && !isLocked) {
+                val handled = when (keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (event.repeatCount == 0) {
+                            togglePlayPause()
+                            true
+                        } else false
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (event.repeatCount == 0) {
+                            playMedia()
+                            true
+                        } else false
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        if (event.repeatCount == 0) {
+                            pauseMedia()
+                            true
+                        } else false
+                    }
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        seekRelative(10_000L)
+                        doubleTapSeekSide = "right"
+                        doubleTapSeekText = "+10 ث"
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        seekRelative(-10_000L)
+                        doubleTapSeekSide = "left"
+                        doubleTapSeekText = "-10 ث"
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                        if (event.repeatCount == 0 && nextEpisode != null && onNavigateToEpisode != null) {
+                            openEpisode(nextEpisode)
+                            true
+                        } else false
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                        if (event.repeatCount == 0 && previousEpisode != null && onNavigateToEpisode != null) {
+                            openEpisode(previousEpisode)
+                            true
+                        } else false
+                    }
+                    else -> {
+                        if (!isTv || customView != null) {
+                            false
+                        } else {
+                            if (showFloatingControls) {
+                                controlsInteractionTick++
+                            }
+                            val exoControllerOpen =
+                                currentEngine == PlayerEngine.EXO_PLAYER &&
+                                    playerViewRef?.isControllerFullyVisible == true
+
+                            when {
+                                keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO -> {
+                                    if (event.repeatCount == 0) {
+                                        val nextVisible = !showFloatingControls
+                                        showFloatingControls = nextVisible
+                                        if (nextVisible) {
+                                            controlsInteractionTick++
+                                            requestTopBarFocusTick++
+                                        } else {
+                                            topBarHasFocus = false
+                                        }
+                                        true
+                                    } else false
+                                }
+                                showFloatingControls && topBarHasFocus -> {
+                                    if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.repeatCount == 0) {
+                                        topBarHasFocus = false
+                                        if (currentEngine == PlayerEngine.EXO_PLAYER && playerViewRef != null) {
+                                            playerViewRef?.showController()
+                                            playerViewRef?.requestFocus()
+                                        } else {
+                                            showFloatingControls = false
+                                            webView?.requestFocus()
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                exoControllerOpen -> {
+                                    // Let ExoPlayer's native TV controller handle scrubbing and buttons
+                                    false
+                                }
+                                else -> when (keyCode) {
+                                    KeyEvent.KEYCODE_DPAD_CENTER,
+                                    KeyEvent.KEYCODE_ENTER,
+                                    KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                                        if (event.repeatCount == 0) {
+                                            togglePlayPause()
+                                            if (currentEngine == PlayerEngine.EXO_PLAYER) {
+                                                playerViewRef?.showController()
+                                                showFloatingControls = true
+                                                controlsInteractionTick++
+                                            }
+                                            true
+                                        } else false
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                        seekRelative(-10_000L)
+                                        doubleTapSeekSide = "left"
+                                        doubleTapSeekText = "-10 ث"
+                                        true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                        seekRelative(10_000L)
+                                        doubleTapSeekSide = "right"
+                                        doubleTapSeekText = "+10 ث"
+                                        true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_UP -> {
+                                        showFloatingControls = true
+                                        controlsInteractionTick++
+                                        requestTopBarFocusTick++
+                                        true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        showFloatingControls = true
+                                        controlsInteractionTick++
+                                        if (currentEngine == PlayerEngine.EXO_PLAYER && playerViewRef != null) {
+                                            playerViewRef?.showController()
+                                            playerViewRef?.requestFocus()
+                                        } else {
+                                            requestTopBarFocusTick++
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                        }
+                    }
+                }
+                if (handled) {
+                    consumedTvKeyCodes.add(keyCode)
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        onDispose {
+            mainActivity?.tvKeyEventHandler = null
+            consumedTvKeyCodes.clear()
+        }
+    }
+
     BackHandler {
         if (isLocked) {
             showUnlockPill = true
@@ -931,6 +1260,25 @@ fun PlayerScreen(
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
                                 useController = true
+                                controllerShowTimeoutMs = if (isTv) 6000 else 5000
+                                setShowRewindButton(true)
+                                setShowFastForwardButton(true)
+                                setShowPreviousButton(false)
+                                setShowNextButton(false)
+                                isFocusable = true
+                                isFocusableInTouchMode = true
+                                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                                setControllerVisibilityListener(
+                                    PlayerView.ControllerVisibilityListener { visibility ->
+                                        if (visibility == View.VISIBLE) {
+                                            showFloatingControls = true
+                                            controlsInteractionTick++
+                                        } else if (!topBarHasFocus) {
+                                            showFloatingControls = false
+                                        }
+                                    }
+                                )
+                                playerViewRef = this
                                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                                 setBackgroundColor(AndroidColor.BLACK)
                                 val exoGestureDetector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
@@ -1047,7 +1395,8 @@ fun PlayerScreen(
         }
 
         // Left Edge Gesture Zone: Vertical drag adjusts Brightness (outer margin, middle section)
-        if (!isLocked) {
+        // Left Edge Gesture Zone: Vertical drag adjusts Brightness (touch devices only)
+        if (!isLocked && !isTv) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -1079,8 +1428,8 @@ fun PlayerScreen(
             )
         }
 
-        // Right Edge Gesture Zone: Vertical drag adjusts Volume (outer margin, middle section)
-        if (!isLocked) {
+        // Right Edge Gesture Zone: Vertical drag adjusts Volume (touch devices only)
+        if (!isLocked && !isTv) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -1181,6 +1530,25 @@ fun PlayerScreen(
                         color = Color.White
                     )
                 }
+            }
+        }
+
+        if (playbackActionFeedback != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(CircleShape)
+                    .background(Color(0xB30D1117))
+                    .border(1.dp, TerminalEmerald.copy(alpha = 0.7f), CircleShape)
+                    .padding(18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (playbackActionFeedback == "play") Icons.Default.PlayArrow else Icons.Default.Pause,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
             }
         }
 
@@ -1352,68 +1720,86 @@ fun PlayerScreen(
                         fontSize = 12.sp,
                         color = Color.White
                     )
-                    Text(
-                        text = "البدء من البداية",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TerminalEmerald,
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable {
-                                PlaybackHistoryManager.resetToBeginning(videoUrl)
-                                if (currentEngine == PlayerEngine.EXO_PLAYER) {
-                                    exoPlayer?.seekTo(0L)
-                                } else if (currentEngine == PlayerEngine.WEB_EMBED) {
-                                    webView?.evaluateJavascript(
-                                        "(function(){ var v=document.querySelector('video'); if(v) v.currentTime=0; })();",
-                                        null
-                                    )
+                            .tvClickable(
+                                shape = RoundedCornerShape(4.dp),
+                                backgroundColor = Color.Transparent,
+                                focusedBackgroundColor = TerminalBlue.copy(alpha = 0.25f),
+                                focusedBorderColor = TerminalBlue,
+                                focusedScale = 1.05f,
+                                onClick = {
+                                    PlaybackHistoryManager.resetToBeginning(videoUrl)
+                                    if (currentEngine == PlayerEngine.EXO_PLAYER) {
+                                        exoPlayer?.seekTo(0L)
+                                    } else if (currentEngine == PlayerEngine.WEB_EMBED) {
+                                        webView?.evaluateJavascript(
+                                            "(function(){ var v=document.querySelector('video'); if(v) { v.currentTime=0; } else if (typeof dmCmd === 'function') { window.__dmLastTime = 0; dmCmd('seek', [0]); } })();",
+                                            null
+                                        )
+                                    }
+                                    showResumeToast = false
                                 }
-                                showResumeToast = false
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "البدء من البداية",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TerminalEmerald
+                        )
+                    }
                 }
             }
         }
 
-        // Floating controls (Auto-hides after 3.5s; hidden when locked)
+        // Floating controls (Auto-hides after 5s on phone / 6s on TV; hidden when locked)
         if (!isLocked && showFloatingControls) {
+            val hudButtonSize = if (isTv) 44.dp else 38.dp
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
+                    .onFocusChanged { focusState ->
+                        topBarHasFocus = focusState.hasFocus
+                        if (focusState.hasFocus) {
+                            controlsInteractionTick++
+                        }
+                    }
                     .padding(
-                        start = if (isRtl) 68.dp else 14.dp,
-                        end = if (isRtl) 14.dp else 68.dp,
-                        top = 10.dp,
+                        start = if (isTv) 40.dp else if (isRtl) 68.dp else 14.dp,
+                        end = if (isTv) 40.dp else if (isRtl) 14.dp else 68.dp,
+                        top = if (isTv) 20.dp else 10.dp,
                         bottom = 10.dp
                     ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Back Button
-                IconButton(
+                TvIconButton(
                     onClick = safelyNavigateBack,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x80000000))
+                    modifier = Modifier.focusRequester(topBarFocusRequester),
+                    size = hudButtonSize,
+                    backgroundColor = Color(0x80000000),
+                    focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                    focusedBorderColor = TerminalBlue,
+                    onFocused = { controlsInteractionTick++ }
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "الرجوع",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(if (isTv) 22.dp else 20.dp)
                     )
                 }
 
                 // Title in Center
                 Text(
                     text = title,
-                    fontSize = 13.sp,
+                    fontSize = if (isTv) 15.sp else 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
@@ -1425,158 +1811,134 @@ fun PlayerScreen(
 
                 // Controls action row
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Previous Episode Shortcut
                     if (previousEpisode != null && onNavigateToEpisode != null) {
-                        IconButton(
-                            onClick = {
-                                previousEpisode?.let { prev ->
-                                    val url = prev.link
-                                    if (!url.isNullOrBlank()) {
-                                        cleanupPlayback()
-                                        onNavigateToEpisode(
-                                            url,
-                                            "${seriesDetails?.title ?: title} - الحلقة ${prev.episode}",
-                                            prev.episode
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x80000000))
+                        TvIconButton(
+                            onClick = { openEpisode(previousEpisode) },
+                            size = hudButtonSize,
+                            backgroundColor = Color(0x80000000),
+                            focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                            focusedBorderColor = TerminalBlue,
+                            onFocused = { controlsInteractionTick++ }
                         ) {
                             Icon(
                                 imageVector = Icons.Default.SkipPrevious,
                                 contentDescription = "الحلقة السابقة",
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(if (isTv) 22.dp else 20.dp)
                             )
                         }
                     }
 
                     // Next Episode Shortcut
                     if (nextEpisode != null && onNavigateToEpisode != null) {
-                        IconButton(
-                            onClick = {
-                                nextEpisode?.let { nxt ->
-                                    val url = nxt.link
-                                    if (!url.isNullOrBlank()) {
-                                        cleanupPlayback()
-                                        onNavigateToEpisode(
-                                            url,
-                                            "${seriesDetails?.title ?: title} - الحلقة ${nxt.episode}",
-                                            nxt.episode
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x80000000))
+                        TvIconButton(
+                            onClick = { openEpisode(nextEpisode) },
+                            size = hudButtonSize,
+                            backgroundColor = Color(0x80000000),
+                            focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                            focusedBorderColor = TerminalBlue,
+                            onFocused = { controlsInteractionTick++ }
                         ) {
                             Icon(
                                 imageVector = Icons.Default.SkipNext,
                                 contentDescription = "الحلقة التالية",
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(if (isTv) 22.dp else 20.dp)
                             )
                         }
                     }
 
                     // AdBlock Shield Toggle Button
-                    IconButton(
+                    TvIconButton(
                         onClick = {
                             isShieldEnabled = !isShieldEnabled
                             AdBlockManager.setAdBlockEnabled(context, isShieldEnabled)
                             shieldToastMessage = if (isShieldEnabled) "درع الإعلانات: مفعل" else "درع الإعلانات: معطل"
+                            controlsInteractionTick++
                             if (currentEngine == PlayerEngine.WEB_EMBED) {
                                 webView?.reload()
                             }
                         },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (isShieldEnabled) TerminalEmerald.copy(alpha = 0.25f) else Color(0x80000000))
-                            .border(
-                                1.dp,
-                                if (isShieldEnabled) TerminalEmerald.copy(alpha = 0.6f) else Color.Transparent,
-                                CircleShape
-                            )
+                        size = hudButtonSize,
+                        backgroundColor = if (isShieldEnabled) TerminalEmerald.copy(alpha = 0.25f) else Color(0x80000000),
+                        focusedBackgroundColor = if (isShieldEnabled) TerminalEmerald.copy(alpha = 0.4f) else TerminalBlue.copy(alpha = 0.35f),
+                        borderColor = if (isShieldEnabled) TerminalEmerald.copy(alpha = 0.6f) else Color.Transparent,
+                        focusedBorderColor = TerminalBlue,
+                        onFocused = { controlsInteractionTick++ }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shield,
                             contentDescription = if (isShieldEnabled) "درع الإعلانات: مفعل" else "درع الإعلانات: معطل",
-                            tint = if (isShieldEnabled) TerminalEmerald else Color.White.copy(alpha = 0.5f),
-                            modifier = Modifier.size(19.dp)
+                            tint = if (isShieldEnabled) TerminalEmerald else Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(if (isTv) 21.dp else 19.dp)
                         )
                     }
 
-                    // Screen Orientation Toggle Button
-                    IconButton(
-                        onClick = {
-                            val target = if (isLandscape) {
-                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            }
-                            activity?.requestedOrientation = target
-                            orientationToastMessage = if (target == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
-                                "الوضع الرأسي"
-                            } else {
-                                "الوضع الأفقي (ملء الشاشة)"
-                            }
-                        },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (isLandscape) TerminalEmerald.copy(alpha = 0.25f) else Color(0x80000000))
-                            .border(
-                                1.dp,
-                                if (isLandscape) TerminalEmerald.copy(alpha = 0.6f) else Color.Transparent,
-                                CircleShape
+                    // Touch-only Screen Orientation Toggle (hidden on Android TV)
+                    if (!isTv) {
+                        TvIconButton(
+                            onClick = {
+                                val target = if (isLandscape) {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                }
+                                activity?.requestedOrientation = target
+                                orientationToastMessage = if (target == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                                    "الوضع الرأسي"
+                                } else {
+                                    "الوضع الأفقي (ملء الشاشة)"
+                                }
+                            },
+                            size = hudButtonSize,
+                            backgroundColor = if (isLandscape) TerminalEmerald.copy(alpha = 0.25f) else Color(0x80000000),
+                            focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                            borderColor = if (isLandscape) TerminalEmerald.copy(alpha = 0.6f) else Color.Transparent,
+                            focusedBorderColor = TerminalBlue
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ScreenRotation,
+                                contentDescription = if (isLandscape) "التبديل إلى الوضع الرأسي" else "التبديل إلى الوضع الأفقي",
+                                tint = if (isLandscape) TerminalEmerald else Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ScreenRotation,
-                            contentDescription = if (isLandscape) "التبديل إلى الوضع الرأسي" else "التبديل إلى الوضع الأفقي",
-                            tint = if (isLandscape) TerminalEmerald else Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        }
                     }
 
-                    // Screen Lock Button
-                    IconButton(
-                        onClick = {
-                            isLocked = true
-                            showFloatingControls = false
-                            showUnlockPill = true
-                            activity?.requestedOrientation = if (isLandscape) {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            }
-                        },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x80000000))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "قفل الشاشة",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
+                    // Touch-only Screen Lock Button (hidden on Android TV)
+                    if (!isTv) {
+                        TvIconButton(
+                            onClick = {
+                                isLocked = true
+                                showFloatingControls = false
+                                showUnlockPill = true
+                                activity?.requestedOrientation = if (isLandscape) {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                }
+                            },
+                            size = hudButtonSize,
+                            backgroundColor = Color(0x80000000),
+                            focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                            focusedBorderColor = TerminalBlue
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "قفل الشاشة",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
 
-                    // Picture-in-Picture Button
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-                        IconButton(
+                    // Picture-in-Picture Button (shown on supported touch devices)
+                    if (!isTv && supportsPip && activity != null) {
+                        TvIconButton(
                             onClick = {
                                 try {
                                     val pipParams = PictureInPictureParams.Builder()
@@ -1585,10 +1947,10 @@ fun PlayerScreen(
                                     activity.enterPictureInPictureMode(pipParams)
                                 } catch (_: Exception) {}
                             },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x80000000))
+                            size = hudButtonSize,
+                            backgroundColor = Color(0x80000000),
+                            focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                            focusedBorderColor = TerminalBlue
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PictureInPictureAlt,
@@ -1602,10 +1964,14 @@ fun PlayerScreen(
             }
         }
 
-        // Subtle persistent Back button when controls are hidden so the user is never trapped
-        if (!isLocked && !showFloatingControls) {
-            IconButton(
+        // Subtle persistent Back button when controls are hidden (touch devices only; TV uses remote Back / DPAD_UP)
+        if (!isLocked && !showFloatingControls && !isTv) {
+            TvIconButton(
                 onClick = safelyNavigateBack,
+                size = 38.dp,
+                backgroundColor = Color(0x66000000),
+                focusedBackgroundColor = TerminalBlue.copy(alpha = 0.35f),
+                focusedBorderColor = TerminalBlue,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
@@ -1613,9 +1979,6 @@ fun PlayerScreen(
                         start = if (isRtl) 68.dp else 14.dp,
                         top = 10.dp
                     )
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x66000000))
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,

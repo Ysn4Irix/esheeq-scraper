@@ -2,7 +2,6 @@ package com.esheeq.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,6 +32,8 @@ import coil.compose.AsyncImage
 import com.esheeq.app.data.model.FavoriteSeries
 import com.esheeq.app.data.model.SearchResult
 import com.esheeq.app.ui.theme.EsheeqTheme
+import com.esheeq.app.ui.util.TvIconButton
+import com.esheeq.app.ui.util.tvClickable
 
 @Composable
 fun SeriesCard(
@@ -46,10 +46,13 @@ fun SeriesCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-            .clickable { onClick(series) }
+            .tvClickable(
+                shape = RoundedCornerShape(10.dp),
+                backgroundColor = colors.surface,
+                borderColor = colors.border,
+                focusedScale = 1.02f,
+                onClick = { onClick(series) }
+            )
             .padding(12.dp)
     ) {
         Row(
@@ -134,17 +137,26 @@ fun FavoriteSeriesCard(
 ) {
     val colors = EsheeqTheme.colors
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(12.dp)
+            .border(1.dp, colors.border, RoundedCornerShape(10.dp)),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .tvClickable(
+                    shape = RoundedCornerShape(10.dp),
+                    backgroundColor = colors.surface,
+                    focusedBackgroundColor = colors.blueDim.copy(alpha = 0.35f),
+                    focusedBorderWidth = 2.dp,
+                    focusedScale = 1.0f,
+                    onClick = onClick
+                )
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Poster (True 3:4 portrait ratio)
@@ -206,27 +218,26 @@ fun FavoriteSeriesCard(
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.BookmarkRemove,
-                        contentDescription = "إزالة من المفضلة",
-                        tint = colors.red,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = "عرض التفاصيل",
+                tint = colors.blue,
+                modifier = Modifier.size(24.dp)
+            )
+        }
 
+        Box(modifier = Modifier.padding(end = 8.dp)) {
+            TvIconButton(
+                onClick = onRemove,
+                size = 38.dp,
+                focusedBackgroundColor = colors.redDim,
+                focusedBorderColor = colors.red
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "عرض التفاصيل",
-                    tint = colors.blue,
-                    modifier = Modifier.size(24.dp)
+                    imageVector = Icons.Default.BookmarkRemove,
+                    contentDescription = "إزالة من المفضلة",
+                    tint = colors.red,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

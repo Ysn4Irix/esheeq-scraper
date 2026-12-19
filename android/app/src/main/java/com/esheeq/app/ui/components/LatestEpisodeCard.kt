@@ -44,6 +44,8 @@ import com.esheeq.app.data.model.LatestEpisode
 import com.esheeq.app.data.repository.PlaybackHistoryManager
 import com.esheeq.app.ui.theme.EsheeqTheme
 import com.esheeq.app.ui.theme.TerminalEmerald
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.tvClickable
 
 @Composable
 fun LatestEpisodeCard(
@@ -53,6 +55,7 @@ fun LatestEpisodeCard(
 ) {
     val context = LocalContext.current
     val colors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
     val historyMap by PlaybackHistoryManager.historyState.collectAsState()
     val targetUrl = episode.streamLink ?: episode.url
     val watchProgress = historyMap[targetUrl]
@@ -77,7 +80,9 @@ fun LatestEpisodeCard(
                     .clip(RoundedCornerShape(8.dp))
                     .background(colors.bg)
                     .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                    .clickable { onWatchClick(episode) }
+                    .then(
+                        if (!isTv) Modifier.clickable { onWatchClick(episode) } else Modifier
+                    )
             ) {
                 if (episode.thumb.isNotEmpty()) {
                     AsyncImage(
@@ -141,11 +146,13 @@ fun LatestEpisodeCard(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Info Column in the center
+            // Info Column in the center (non-focusable on TV to avoid duplicate focus stops)
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable { onWatchClick(episode) }
+                    .then(
+                        if (!isTv) Modifier.clickable { onWatchClick(episode) } else Modifier
+                    )
             ) {
                 Text(
                     text = episode.seriesTitle.ifEmpty { episode.title },
@@ -202,11 +209,15 @@ fun LatestEpisodeCard(
                 // Watch CTA (Primary action)
                 Box(
                     modifier = Modifier
-                        .width(88.dp)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.emerald)
-                        .clickable { onWatchClick(episode) },
+                        .width(if (isTv) 96.dp else 88.dp)
+                        .height(if (isTv) 38.dp else 36.dp)
+                        .tvClickable(
+                            shape = RoundedCornerShape(6.dp),
+                            backgroundColor = colors.emerald,
+                            focusedBorderColor = colors.blue,
+                            focusedScale = 1.05f,
+                            onClick = { onWatchClick(episode) }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
@@ -231,15 +242,19 @@ fun LatestEpisodeCard(
                 // Copy CTA (Secondary action)
                 Box(
                     modifier = Modifier
-                        .width(88.dp)
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.surfaceElevated)
-                        .border(1.dp, colors.border, RoundedCornerShape(6.dp))
-                        .clickable {
-                            val linkToCopy = episode.streamLink ?: episode.url
-                            copyToClipboard(context, linkToCopy)
-                        },
+                        .width(if (isTv) 96.dp else 88.dp)
+                        .height(if (isTv) 34.dp else 32.dp)
+                        .tvClickable(
+                            shape = RoundedCornerShape(6.dp),
+                            backgroundColor = colors.surfaceElevated,
+                            focusedBackgroundColor = colors.blueDim,
+                            borderColor = colors.border,
+                            focusedScale = 1.05f,
+                            onClick = {
+                                val linkToCopy = episode.streamLink ?: episode.url
+                                copyToClipboard(context, linkToCopy)
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(

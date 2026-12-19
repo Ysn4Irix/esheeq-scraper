@@ -3,7 +3,6 @@ package com.esheeq.app.ui.home
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,7 +37,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +72,9 @@ import com.esheeq.app.ui.components.StatusBadge
 import com.esheeq.app.ui.components.TerminalTopBar
 import com.esheeq.app.ui.components.UpdateDialog
 import com.esheeq.app.ui.theme.EsheeqTheme
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.TvIconButton
+import com.esheeq.app.ui.util.tvClickable
 import kotlinx.coroutines.launch
 
 enum class HomeFeedTab {
@@ -86,6 +92,16 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val colors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val gridColumns = when {
+        screenWidthDp >= 1100 -> 3
+        screenWidthDp >= 600 -> 2
+        else -> 1
+    }
+    val horizontalPad = if (isTv) 48.dp else 16.dp
+    val verticalPad = if (isTv) 20.dp else 16.dp
+
     val themeMode by ThemeManager.themeModeState.collectAsState()
     var showThemeMenu by remember { mutableStateOf(false) }
 
@@ -99,12 +115,22 @@ fun HomeScreen(
     var showUpdateDialog by remember { mutableStateOf(false) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
 
+    val initialFocusRequester = remember { FocusRequester() }
+
     LaunchedEffect(Unit) {
         val result = AppUpdateManager.checkForUpdates(forceCheck = true)
         result.getOrNull()?.let { info ->
             if (info.isUpdateAvailable) {
                 showUpdateDialog = true
             }
+        }
+    }
+
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            try {
+                initialFocusRequester.requestFocus()
+            } catch (_: Exception) {}
         }
     }
 
@@ -123,15 +149,15 @@ fun HomeScreen(
                         AppThemeMode.LIGHT -> Icons.Outlined.LightMode
                         AppThemeMode.DARK -> Icons.Outlined.DarkMode
                     }
-                    IconButton(
+                    TvIconButton(
                         onClick = { showThemeMenu = true },
-                        modifier = Modifier.size(40.dp)
+                        size = if (isTv) 44.dp else 40.dp
                     ) {
                         Icon(
                             imageVector = themeIcon,
                             contentDescription = "مظهر التطبيق",
                             tint = colors.textMuted,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(if (isTv) 22.dp else 20.dp)
                         )
                     }
 
@@ -187,7 +213,7 @@ fun HomeScreen(
 
                 // App Update check action
                 Box {
-                    IconButton(
+                    TvIconButton(
                         onClick = {
                             if (latestUpdateInfo?.isUpdateAvailable == true) {
                                 showUpdateDialog = true
@@ -209,7 +235,7 @@ fun HomeScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.size(40.dp)
+                        size = if (isTv) 44.dp else 40.dp
                     ) {
                         if (isCheckingUpdates) {
                             CircularProgressIndicator(
@@ -222,7 +248,7 @@ fun HomeScreen(
                                 imageVector = Icons.Default.SystemUpdate,
                                 contentDescription = "فحص التحديثات",
                                 tint = if (latestUpdateInfo?.isUpdateAvailable == true) colors.emerald else colors.textMuted,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(if (isTv) 22.dp else 20.dp)
                             )
                         }
                     }
@@ -240,13 +266,15 @@ fun HomeScreen(
             }
         )
 
-        LazyColumn(
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(gridColumns),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Search Bar item
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 SearchBarComponent(
                     query = uiState.searchQuery,
                     onQueryChange = viewModel::onSearchQueryChanged,
@@ -258,7 +286,7 @@ fun HomeScreen(
 
             // Recent Search History Section (Visible when query is empty and history exists)
             if (uiState.searchQuery.isEmpty() && searchHistory.isNotEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -291,16 +319,23 @@ fun HomeScreen(
                                 )
                             }
 
-                            Text(
-                                text = "مسح الكل",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = colors.textMuted,
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .clickable { viewModel.clearHistory(context) }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                                    .tvClickable(
+                                        shape = RoundedCornerShape(4.dp),
+                                        focusedBackgroundColor = colors.blueDim,
+                                        focusedScale = 1.04f,
+                                        onClick = { viewModel.clearHistory(context) }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "مسح الكل",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -316,23 +351,34 @@ fun HomeScreen(
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(colors.surfaceElevated)
                                         .border(1.dp, colors.border, RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            viewModel.onSearchQueryChanged(historyQuery)
-                                            viewModel.recordSearch(context, historyQuery)
-                                        }
-                                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        .padding(end = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Text(
-                                        text = "> $historyQuery",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        color = colors.textPrimary
-                                    )
-                                    IconButton(
+                                    Box(
+                                        modifier = Modifier
+                                            .tvClickable(
+                                                shape = RoundedCornerShape(6.dp),
+                                                backgroundColor = Color.Transparent,
+                                                focusedBackgroundColor = colors.blueDim,
+                                                focusedScale = 1.03f,
+                                                onClick = {
+                                                    viewModel.onSearchQueryChanged(historyQuery)
+                                                    viewModel.recordSearch(context, historyQuery)
+                                                }
+                                            )
+                                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "> $historyQuery",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            color = colors.textPrimary
+                                        )
+                                    }
+                                    TvIconButton(
                                         onClick = { viewModel.removeHistoryItem(context, historyQuery) },
-                                        modifier = Modifier.size(20.dp)
+                                        size = if (isTv) 28.dp else 22.dp
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
@@ -350,7 +396,7 @@ fun HomeScreen(
 
             // If user is searching
             if (uiState.searchQuery.isNotBlank()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -374,7 +420,7 @@ fun HomeScreen(
                 }
 
                 if (uiState.isSearching) {
-                    item {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -389,14 +435,14 @@ fun HomeScreen(
                         }
                     }
                 } else if (uiState.searchError != null) {
-                    item {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         TerminalErrorCard(
                             message = uiState.searchError ?: "خطأ أثناء البحث",
                             onRetry = { viewModel.onSearchQueryChanged(uiState.searchQuery) }
                         )
                     }
                 } else if (uiState.searchResults.isEmpty()) {
-                    item {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         TerminalEmptyCard(message = "لم يتم العثور على أية نتائج مطابقة للبحث")
                     }
                 } else {
@@ -412,17 +458,18 @@ fun HomeScreen(
                 }
             } else {
                 // Segmented Switcher for Home Feed Tabs
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     HomeFeedSwitcher(
                         selectedTab = selectedFeedTab,
                         onTabSelected = { selectedFeedTab = it },
-                        favoritesCount = favoritesList.size
+                        favoritesCount = favoritesList.size,
+                        initialFocusRequester = initialFocusRequester
                     )
                 }
 
                 when (selectedFeedTab) {
                     HomeFeedTab.LATEST -> {
-                        item {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -455,7 +502,7 @@ fun HomeScreen(
                         }
 
                         if (uiState.isLatestLoading) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -470,14 +517,14 @@ fun HomeScreen(
                                 }
                             }
                         } else if (uiState.latestError != null) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 TerminalErrorCard(
                                     message = uiState.latestError ?: "تعذر جلب الحلقات الأخيرة",
                                     onRetry = viewModel::loadLatestEpisodes
                                 )
                             }
                         } else if (uiState.latestEpisodes.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 TerminalEmptyCard(message = "لا توجد حلقات متاحة في قائمة الانتظار حالياً")
                             }
                         } else {
@@ -494,7 +541,7 @@ fun HomeScreen(
                     }
 
                     HomeFeedTab.FAVORITES -> {
-                        item {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -530,7 +577,7 @@ fun HomeScreen(
                         }
 
                         if (favoritesList.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 TerminalEmptyCard(message = "لا توجد مسلسلات في قائمتك المفضلة حتى الآن\nاضغط على أيقونة الإشارة المرجعية في صفحة أي مسلسل لحفظه هنا")
                             }
                         } else {
@@ -609,11 +656,14 @@ private fun TerminalErrorCard(
             Spacer(modifier = Modifier.height(12.dp))
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(4.dp))
-                    .clickable { onRetry() }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .tvClickable(
+                        shape = RoundedCornerShape(4.dp),
+                        backgroundColor = colors.surface,
+                        borderColor = colors.border,
+                        focusedScale = 1.04f,
+                        onClick = onRetry
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = "إعادة المحاولة",
@@ -655,6 +705,7 @@ private fun HomeFeedSwitcher(
     selectedTab: HomeFeedTab,
     onTabSelected: (HomeFeedTab) -> Unit,
     favoritesCount: Int,
+    initialFocusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
     val colors = EsheeqTheme.colors
@@ -666,22 +717,24 @@ private fun HomeFeedSwitcher(
             .background(colors.surface)
             .border(1.dp, colors.border, RoundedCornerShape(8.dp))
             .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Latest Episodes Tab
         val isLatestSelected = selectedTab == HomeFeedTab.LATEST
         Box(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (isLatestSelected) colors.bg else Color.Transparent)
-                .border(
-                    1.dp,
-                    if (isLatestSelected) colors.emerald.copy(alpha = 0.5f) else Color.Transparent,
-                    RoundedCornerShape(6.dp)
+                .focusRequester(initialFocusRequester)
+                .tvClickable(
+                    shape = RoundedCornerShape(6.dp),
+                    backgroundColor = if (isLatestSelected) colors.bg else Color.Transparent,
+                    focusedBackgroundColor = if (isLatestSelected) colors.bg else colors.blueDim,
+                    borderColor = if (isLatestSelected) colors.emerald.copy(alpha = 0.5f) else Color.Transparent,
+                    borderWidth = if (isLatestSelected) 1.dp else 0.dp,
+                    focusedScale = 1.015f,
+                    onClick = { onTabSelected(HomeFeedTab.LATEST) }
                 )
-                .clickable { onTabSelected(HomeFeedTab.LATEST) }
-                .padding(vertical = 8.dp),
+                .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -709,15 +762,16 @@ private fun HomeFeedSwitcher(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (isFavoritesSelected) colors.bg else Color.Transparent)
-                .border(
-                    1.dp,
-                    if (isFavoritesSelected) colors.emerald.copy(alpha = 0.5f) else Color.Transparent,
-                    RoundedCornerShape(6.dp)
+                .tvClickable(
+                    shape = RoundedCornerShape(6.dp),
+                    backgroundColor = if (isFavoritesSelected) colors.bg else Color.Transparent,
+                    focusedBackgroundColor = if (isFavoritesSelected) colors.bg else colors.blueDim,
+                    borderColor = if (isFavoritesSelected) colors.emerald.copy(alpha = 0.5f) else Color.Transparent,
+                    borderWidth = if (isFavoritesSelected) 1.dp else 0.dp,
+                    focusedScale = 1.015f,
+                    onClick = { onTabSelected(HomeFeedTab.FAVORITES) }
                 )
-                .clickable { onTabSelected(HomeFeedTab.FAVORITES) }
-                .padding(vertical = 8.dp),
+                .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(

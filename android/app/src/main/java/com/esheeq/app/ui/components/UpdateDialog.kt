@@ -2,7 +2,6 @@ package com.esheeq.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,13 +25,17 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.esheeq.app.data.model.DownloadState
 import com.esheeq.app.data.model.UpdateInfo
 import com.esheeq.app.ui.theme.EsheeqTheme
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.TvIconButton
+import com.esheeq.app.ui.util.tvClickable
 
 @Composable
 fun UpdateDialog(
@@ -54,6 +60,16 @@ fun UpdateDialog(
     modifier: Modifier = Modifier
 ) {
     val colors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
+    val primaryActionFocus = remember { FocusRequester() }
+
+    LaunchedEffect(isTv, downloadState::class) {
+        if (isTv && downloadState !is DownloadState.Downloading) {
+            try {
+                primaryActionFocus.requestFocus()
+            } catch (_: Exception) {}
+        }
+    }
 
     Dialog(
         onDismissRequest = {
@@ -72,11 +88,11 @@ fun UpdateDialog(
                 .clip(RoundedCornerShape(14.dp))
                 .background(colors.surface)
                 .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                .padding(20.dp)
+                .padding(if (isTv) 20.dp else 20.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 16.dp)
             ) {
                 // Header with update icon and dismiss button
                 Row(
@@ -121,9 +137,9 @@ fun UpdateDialog(
                     }
 
                     if (downloadState !is DownloadState.Downloading) {
-                        IconButton(
+                        TvIconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(30.dp)
+                            size = if (isTv) 36.dp else 30.dp
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -185,7 +201,7 @@ fun UpdateDialog(
                         )
                     }
 
-                    // Size badge
+                    // Size readout
                     if (updateInfo.formattedSize.isNotBlank()) {
                         Box(
                             modifier = Modifier
@@ -221,7 +237,7 @@ fun UpdateDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 140.dp)
+                            .heightIn(max = if (isTv) 104.dp else 140.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(colors.bg)
                             .border(1.dp, colors.border, RoundedCornerShape(8.dp))
@@ -348,10 +364,14 @@ fun UpdateDialog(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.surfaceElevated)
-                                    .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                                    .clickable { onDismiss() },
+                                    .tvClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        backgroundColor = colors.surfaceElevated,
+                                        focusedBackgroundColor = colors.blueDim,
+                                        borderColor = colors.border,
+                                        focusedScale = 1.03f,
+                                        onClick = onDismiss
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -367,9 +387,14 @@ fun UpdateDialog(
                                 modifier = Modifier
                                     .weight(1.5f)
                                     .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.emerald)
-                                    .clickable { onStartDownload() },
+                                    .focusRequester(primaryActionFocus)
+                                    .tvClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        backgroundColor = colors.emerald,
+                                        focusedBorderColor = colors.blue,
+                                        focusedScale = 1.03f,
+                                        onClick = onStartDownload
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -415,9 +440,14 @@ fun UpdateDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.emerald)
-                                    .clickable { onInstallApk(downloadState.apkFile) },
+                                    .focusRequester(primaryActionFocus)
+                                    .tvClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        backgroundColor = colors.emerald,
+                                        focusedBorderColor = colors.blue,
+                                        focusedScale = 1.03f,
+                                        onClick = { onInstallApk(downloadState.apkFile) }
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -435,10 +465,15 @@ fun UpdateDialog(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.surfaceElevated)
-                                    .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                                    .clickable { onStartDownload() },
+                                    .focusRequester(primaryActionFocus)
+                                    .tvClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        backgroundColor = colors.surfaceElevated,
+                                        focusedBackgroundColor = colors.blueDim,
+                                        borderColor = colors.border,
+                                        focusedScale = 1.03f,
+                                        onClick = onStartDownload
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -454,9 +489,13 @@ fun UpdateDialog(
                                 modifier = Modifier
                                     .weight(1.3f)
                                     .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.blue)
-                                    .clickable { onOpenBrowser(updateInfo.htmlUrl) },
+                                    .tvClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        backgroundColor = colors.blue,
+                                        focusedBorderColor = colors.emerald,
+                                        focusedScale = 1.03f,
+                                        onClick = { onOpenBrowser(updateInfo.htmlUrl) }
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
@@ -482,26 +521,36 @@ fun UpdateDialog(
                 }
 
                 // External link helper
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenBrowser(updateInfo.htmlUrl) }
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .tvClickable(
+                            shape = RoundedCornerShape(6.dp),
+                            backgroundColor = Color.Transparent,
+                            focusedBackgroundColor = colors.blueDim,
+                            focusedScale = 1.015f,
+                            onClick = { onOpenBrowser(updateInfo.htmlUrl) }
+                        )
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.OpenInBrowser,
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "عرض ملاحظات الإصدار على GitHub",
-                        fontSize = 11.sp,
-                        color = colors.textMuted
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInBrowser,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "عرض ملاحظات الإصدار على GitHub",
+                            fontSize = 11.sp,
+                            color = colors.textMuted
+                        )
+                    }
                 }
             }
         }

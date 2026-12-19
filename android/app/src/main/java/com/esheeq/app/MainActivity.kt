@@ -1,11 +1,14 @@
 package com.esheeq.app
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,22 +17,43 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.esheeq.app.data.repository.ThemeManager
 import com.esheeq.app.ui.navigation.EsheeqNavGraph
 import com.esheeq.app.ui.theme.EsheeqTheme
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.isAndroidTv
 
 class MainActivity : ComponentActivity() {
+
+    /**
+     * Optional hook allowing active playback screen to intercept TV remote D-pad and media keys
+     * even when focus resides inside an embedded PlayerView or WebView iframe.
+     */
+    var tvKeyEventHandler: ((KeyEvent) -> Boolean)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        val isTvDevice = isAndroidTv()
+        requestedOrientation = if (isTvDevice) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         setContent {
+            val isTv = remember { isTvDevice }
             val themeMode by ThemeManager.themeModeState.collectAsState()
             EsheeqTheme(themeMode = themeMode) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalIsTv provides isTv
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = EsheeqTheme.colors.bg
@@ -39,6 +63,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val handler = tvKeyEventHandler
+        if (handler != null && handler(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onStop() {
@@ -52,6 +85,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        tvKeyEventHandler = null
         super.onDestroy()
         flushAudioOutput(this)
     }
@@ -80,4 +114,3 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-

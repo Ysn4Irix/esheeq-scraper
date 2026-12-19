@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.esheeq.app.ui.theme.EsheeqTheme
+import com.esheeq.app.ui.util.LocalIsTv
+import com.esheeq.app.ui.util.TvIconButton
 
 @Composable
 fun TerminalTopBar(
@@ -38,6 +39,9 @@ fun TerminalTopBar(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = EsheeqTheme.colors
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 48.dp else 16.dp
+    val verticalPad = if (isTv) 14.dp else 12.dp
 
     Column(
         modifier = Modifier
@@ -49,7 +53,7 @@ fun TerminalTopBar(
                 color = colors.border,
                 shape = RoundedCornerShape(0.dp)
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = horizontalPad, vertical = verticalPad)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -60,14 +64,15 @@ fun TerminalTopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showBackButton) {
-                    IconButton(
+                    TvIconButton(
                         onClick = onBackClick,
-                        modifier = Modifier.size(40.dp)
+                        size = if (isTv) 44.dp else 40.dp
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "الرجوع",
-                            tint = colors.blue
+                            tint = colors.blue,
+                            modifier = Modifier.size(if (isTv) 22.dp else 20.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
@@ -81,28 +86,28 @@ fun TerminalTopBar(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         color = colors.blue,
-                        fontSize = 20.sp
+                        fontSize = if (isTv) 22.sp else 20.sp
                     )
                     Text(
                         text = title,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
-                        fontSize = 19.sp
+                        fontSize = if (isTv) 21.sp else 19.sp
                     )
                     Text(
                         text = "]",
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         color = colors.blue,
-                        fontSize = 20.sp
+                        fontSize = if (isTv) 22.sp else 20.sp
                     )
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp)
             ) {
                 actions()
             }
@@ -113,7 +118,7 @@ fun TerminalTopBar(
             Text(
                 text = subTitle,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
+                fontSize = if (isTv) 12.sp else 11.sp,
                 color = colors.textMuted
             )
         }
